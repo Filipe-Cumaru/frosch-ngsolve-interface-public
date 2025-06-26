@@ -44,4 +44,6 @@ target_link_libraries(${addon_name} PRIVATE ${Trilinos_LIBRARIES} ${Trilinos_TPL
 set(install_dir ${ADDON_INSTALL_DIR_PYTHON}/${addon_name})
 install(TARGETS ${addon_name} DESTINATION ${install_dir})
 install(FILES ./__init__.py DESTINATION ${install_dir})
-ngsolve_generate_stub_files(${addon_name})
+
+# to create stub files we need to call mpi init in a function and not on module import
+# ngsolve_generate_stub_files(${addon_name})

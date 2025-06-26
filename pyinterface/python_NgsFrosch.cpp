@@ -54,9 +54,17 @@
 #include <comp.hpp>
 #include <python_comp.hpp>
 
+using namespace Teuchos;
+using namespace Xpetra;
+using namespace FROSch;
+using namespace Thyra;
 using namespace ngcomp;
 
-
+using UN = unsigned;
+using SC = double;
+using LO = int;
+using GO = FROSch::DefaultGlobalOrdinal;
+using NO = Tpetra::KokkosClassic::DefaultNode::DefaultNodeType;
 
 NgMPI_Comm ngcomm;
 
@@ -69,7 +77,7 @@ PYBIND11_MODULE(ngs_frosch, m) {
   
   // Trilinos auxiliary variables
   oblackholestream blackhole;
-  GlobalMPISession mpiSession(&argc, &argv, &blackhole);
+  GlobalMPISession mpiSession(nullptr, nullptr, &blackhole);
   RCP<const Comm<int>> CommWorld = DefaultPlatform::getDefaultPlatform().getComm();
   RCP<FancyOStream> out = VerboseObjectBase::getDefaultOStream();
   const GO INVALID = Teuchos::OrdinalTraits<GO>::invalid();
