@@ -52,11 +52,12 @@
 #include <Stratimikos_FROSch_def.hpp>
 
 #include <comp.hpp>
+#include <python_comp.hpp>
+
+using namespace ngcomp;
 
 
-
-
-PYBIND11_MODULE(_ngs_frosch, m) {
+PYBIND11_MODULE(ngs_frosch, m) {
   cout << "Loading ngs_frosch interface" << endl;
 
 
@@ -65,7 +66,7 @@ PYBIND11_MODULE(_ngs_frosch, m) {
                           shared_ptr<GridFunction> gfu)
   {
     // move form to hypre
-  }
+  });
 }
 
 

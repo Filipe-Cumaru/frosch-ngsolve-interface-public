@@ -3,10 +3,12 @@
 # Set the mininum cmake version
 cmake_minimum_required(VERSION 3.23.0)
 
+set(addon_name ngs_frosch)
 # Declare project (but don't process compilers yet)
-project(laplace NONE)
-
+project(${addon_name} NONE)
 # set(CMAKE_CXX_COMPILER /usr/bin/mpicxx)
+
+include(ngsolve_addon.cmake)
 
 # Disable Kokkos warning about not supporting C++ extensions
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -33,11 +35,13 @@ set(CMAKE_C_FLAGS  "${Trilinos_C_COMPILER_FLAGS} ${CMAKE_C_FLAGS}")
 
 enable_language(CXX)
 
-add_executable(laplace ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp)
+add_ngsolve_addon(${addon_name} python_NgsFrosch.cpp)
 
-target_include_directories(laplace PRIVATE ${NGSOLVE_INCLUDE_DIRS})
-target_include_directories(laplace PRIVATE
+target_include_directories(${addon_name} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR} ${Trilinos_INCLUDE_DIRS} ${Trilinos_TPL_INCLUDE_DIRS})
 
-target_link_libraries(laplace ngcomp ${NGSOLVE_PYTHON_LIBRARIES})
-target_link_libraries(laplace ${Trilinos_LIBRARIES} ${Trilinos_TPL_LIBRARIES})
+target_link_libraries(${addon_name} PRIVATE ${Trilinos_LIBRARIES} ${Trilinos_TPL_LIBRARIES})
+set(install_dir ${ADDON_INSTALL_DIR_PYTHON}/${addon_name})
+install(TARGETS ${addon_name} DESTINATION ${install_dir})
+install(FILES ./__init__.py DESTINATION ${install_dir})
+ngsolve_generate_stub_files(${addon_name})
