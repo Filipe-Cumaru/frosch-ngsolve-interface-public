@@ -6,11 +6,12 @@
 from ngsolve import *
 from ngsolve.solvers import CGSolver
 
-from mpi4py.MPI import COMM_WORLD as comm
+# from mpi4py.MPI import COMM_WORLD as comm
 
-# import ngs_frosch
-# comm = ngs_frosch.comm
+import ngs_frosch
+comm = ngs_frosch.comm
 
+print (comm.rank, comm.size)
 mesh = Mesh(unit_square.GenerateMesh(maxh=0.1, comm=comm))
 
 print (mesh.GetNE(VOL))
@@ -24,11 +25,11 @@ gfu = GridFunction(fes)
 
 
 
-pre = preconditioners.Local(bfa)
-inv = CGSolver(bfa.mat, pre.mat, printrates=comm.rank==0)
-gfu.vec.data = inv * lff.vec
+# pre = preconditioners.Local(bfa)
+# inv = CGSolver(bfa.mat, pre.mat, printrates=comm.rank==0)
+# gfu.vec.data = inv * lff.vec
 
-# ngs_frosch.Solve(bfa, lff, gfu)
+ngs_frosch.Solve(bfa, lff, gfu)
 
 
 import pickle

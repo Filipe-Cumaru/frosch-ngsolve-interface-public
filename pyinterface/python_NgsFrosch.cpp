@@ -77,7 +77,12 @@ PYBIND11_MODULE(ngs_frosch, m) {
   
   // Trilinos auxiliary variables
   oblackholestream blackhole;
-  GlobalMPISession mpiSession(nullptr, nullptr, &blackhole);
+  const char * progname = "ngs_frosch";
+  typedef const char * pchar;
+  pchar ptrs[2] = { progname, nullptr };
+  pchar * pptr = &ptrs[0];
+  int argc = 1;
+  GlobalMPISession mpiSession(&argc, (char***) &pptr, &blackhole);
   RCP<const Comm<int>> CommWorld = DefaultPlatform::getDefaultPlatform().getComm();
   RCP<FancyOStream> out = VerboseObjectBase::getDefaultOStream();
   const GO INVALID = Teuchos::OrdinalTraits<GO>::invalid();
@@ -91,17 +96,15 @@ PYBIND11_MODULE(ngs_frosch, m) {
   RCP<const Comm<int>> Comm = CommWorld->split(color, CommWorld->getRank());
 
   // Parameter list
-  string xmlFile = "../src/ParameterLists/ParameterList_ProblemProperties.xml";
+  string xmlFile = "../../examples/laplace/src/ParameterLists/ParameterList_ProblemProperties.xml";
   RCP<ParameterList> problemParamList = getParametersFromXmlFile(xmlFile);
   RCP<ParameterList> parameterList = getParametersFromXmlFile(problemParamList->get("Parameters file name", ""));
 
   // Parameters from the parameter list
   int Dimension = problemParamList->get("Dimension", 2);
 
-    
   // NGSolve MPI communicator.
-  ngcomm = NgMPI_Comm(MPI_COMM_WORLD);  
-    
+  ngcomm = NgMPI_Comm(MPI_COMM_WORLD);
 
     
   m.attr("comm") = py::cast(&ngcomm);
