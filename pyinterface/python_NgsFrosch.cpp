@@ -68,6 +68,7 @@ using NO = Tpetra::KokkosClassic::DefaultNode::DefaultNodeType;
 
 NgMPI_Comm ngcomm;
 
+std::unique_ptr<Teuchos::GlobalMPISession> mpiSession;
 
 PYBIND11_MODULE(ngs_frosch, m) {
   cout << "Starting ngs_frosch interface" << endl;
@@ -82,7 +83,7 @@ PYBIND11_MODULE(ngs_frosch, m) {
   pchar ptrs[2] = { progname, nullptr };
   pchar * pptr = &ptrs[0];
   int argc = 1;
-  GlobalMPISession mpiSession(&argc, (char***) &pptr, &blackhole);
+  mpiSession = std::make_unique<Teuchos::GlobalMPISession>(&argc, (char***) &pptr, &blackhole);
   RCP<const Comm<int>> CommWorld = DefaultPlatform::getDefaultPlatform().getComm();
   RCP<FancyOStream> out = VerboseObjectBase::getDefaultOStream();
   const GO INVALID = Teuchos::OrdinalTraits<GO>::invalid();
@@ -96,7 +97,7 @@ PYBIND11_MODULE(ngs_frosch, m) {
   RCP<const Comm<int>> Comm = CommWorld->split(color, CommWorld->getRank());
 
   // Parameter list
-  string xmlFile = "../../examples/laplace/src/ParameterLists/ParameterList_ProblemProperties.xml";
+  string xmlFile = "../src/ParameterLists/ParameterList_ProblemProperties.xml";
   RCP<ParameterList> problemParamList = getParametersFromXmlFile(xmlFile);
   RCP<ParameterList> parameterList = getParametersFromXmlFile(problemParamList->get("Parameters file name", ""));
 
@@ -114,6 +115,7 @@ PYBIND11_MODULE(ngs_frosch, m) {
                     shared_ptr<LinearForm> lff,
                     shared_ptr<GridFunction> gfu)
   {
+    cout << "solve ngs_frosch" << endl;
     // copy from laplace/main.cpp ...
   });
 }

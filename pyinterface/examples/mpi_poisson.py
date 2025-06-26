@@ -11,7 +11,6 @@ from ngsolve.solvers import CGSolver
 import ngs_frosch
 comm = ngs_frosch.comm
 
-print (comm.rank, comm.size)
 mesh = Mesh(unit_square.GenerateMesh(maxh=0.1, comm=comm))
 
 print (mesh.GetNE(VOL))
