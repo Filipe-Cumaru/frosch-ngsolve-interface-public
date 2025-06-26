@@ -2,10 +2,14 @@
 # mpiexec -np 8 python3 mpi_poisson.py
 #
 
+
 from ngsolve import *
 from ngsolve.solvers import CGSolver
 
 from mpi4py.MPI import COMM_WORLD as comm
+
+# import ngs_frosch
+# comm = ngs_frosch.comm
 
 mesh = Mesh(unit_square.GenerateMesh(maxh=0.1, comm=comm))
 
@@ -23,6 +27,8 @@ gfu = GridFunction(fes)
 pre = preconditioners.Local(bfa)
 inv = CGSolver(bfa.mat, pre.mat, printrates=comm.rank==0)
 gfu.vec.data = inv * lff.vec
+
+# ngs_frosch.Solve(bfa, lff, gfu)
 
 
 import pickle

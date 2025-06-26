@@ -57,15 +57,53 @@
 using namespace ngcomp;
 
 
+
+NgMPI_Comm ngcomm;
+
+
 PYBIND11_MODULE(ngs_frosch, m) {
-  cout << "Loading ngs_frosch interface" << endl;
+  cout << "Starting ngs_frosch interface" << endl;
 
+  
 
-  m.def("SolveFrosch", [](shared_ptr<BilinearForm> bfa,
-                          shared_ptr<LinearForm> lff,
-                          shared_ptr<GridFunction> gfu)
+  
+  // Trilinos auxiliary variables
+  oblackholestream blackhole;
+  GlobalMPISession mpiSession(&argc, &argv, &blackhole);
+  RCP<const Comm<int>> CommWorld = DefaultPlatform::getDefaultPlatform().getComm();
+  RCP<FancyOStream> out = VerboseObjectBase::getDefaultOStream();
+  const GO INVALID = Teuchos::OrdinalTraits<GO>::invalid();
+  UnderlyingLib xpetraLib = UseTpetra;
+
+  // DD parameters.
+  int Overlap = 2;
+  int DofsPerNode = 1;
+  int color = 0;
+
+  RCP<const Comm<int>> Comm = CommWorld->split(color, CommWorld->getRank());
+
+  // Parameter list
+  string xmlFile = "../src/ParameterLists/ParameterList_ProblemProperties.xml";
+  RCP<ParameterList> problemParamList = getParametersFromXmlFile(xmlFile);
+  RCP<ParameterList> parameterList = getParametersFromXmlFile(problemParamList->get("Parameters file name", ""));
+
+  // Parameters from the parameter list
+  int Dimension = problemParamList->get("Dimension", 2);
+
+    
+  // NGSolve MPI communicator.
+  ngcomm = NgMPI_Comm(MPI_COMM_WORLD);  
+    
+
+    
+  m.attr("comm") = py::cast(&ngcomm);
+    
+    
+  m.def("Solve", [](shared_ptr<BilinearForm> bfa,
+                    shared_ptr<LinearForm> lff,
+                    shared_ptr<GridFunction> gfu)
   {
-    // move form to hypre
+    // copy from laplace/main.cpp ...
   });
 }
 
