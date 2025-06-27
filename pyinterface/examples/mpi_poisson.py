@@ -28,7 +28,7 @@ gfu = GridFunction(fes)
 # inv = CGSolver(bfa.mat, pre.mat, printrates=comm.rank==0)
 # gfu.vec.data = inv * lff.vec
 
-ngs_frosch.Solve(bfa, lff, gfu)
+ngs_frosch.Solve(bfa, lff, gfu, 'ParameterList_NoPreconditioner.xml')
 
 
 import pickle
