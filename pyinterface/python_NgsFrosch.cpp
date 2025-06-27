@@ -159,16 +159,22 @@ PYBIND11_MODULE(ngs_frosch, m) {
     K->doImport(*K_repeated,*importer,INSERT);
     K->fillComplete();
 
+    // Convert the NGSolve right-hand side into a Xpetra multi-vector.
+    RCP<Xpetra::MultiVector<SC, LO, GO, NO>> rhs_repeated = MultiVectorFactory<SC, LO, GO, NO>::Build(NgsolveMap, 1);
+    RCP<Xpetra::MultiVector<SC, LO, GO, NO>> rhs = MultiVectorFactory<SC, LO, GO, NO>::Build(UniqueMap, 1);
+    for (LO i = 0; i < local_to_global_ngsolve.Size(); i++) {
+        rhs_repeated->replaceGlobalValue(NgsolveMap->getGlobalElement(i), 0, lff->GetVector().FV<double>()[i]);
+    }
+    rhs->doImport(*rhs_repeated, *importer, INSERT);
+
     // Thyra wrappers
-    RCP<Xpetra::MultiVector<SC, LO, GO, NO>> xRightHandSide = MultiVectorFactory<SC, LO, GO, NO>::Build(UniqueMap, 1);
     RCP<Xpetra::MultiVector<SC, LO, GO, NO>> xSolution = MultiVectorFactory<SC, LO, GO, NO>::Build(UniqueMap, 1);
-    xRightHandSide->putScalar(ScalarTraits<SC>::one());
     xSolution->putScalar(ScalarTraits<SC>::zero());
 
     CrsMatrixWrap<SC, LO, GO, NO> &crsWrapK = dynamic_cast<CrsMatrixWrap<SC, LO, GO, NO> &>(*K);
     RCP<const LinearOpBase<SC>> K_thyra = ThyraUtils<SC, LO, GO, NO>::toThyra(crsWrapK.getCrsMatrix());
     RCP<MultiVectorBase<SC>> thyraX = rcp_const_cast<MultiVectorBase<SC>>(ThyraUtils<SC, LO, GO, NO>::toThyraMultiVector(xSolution));
-    RCP<const MultiVectorBase<SC>> thyraB = ThyraUtils<SC, LO, GO, NO>::toThyraMultiVector(xRightHandSide);
+    RCP<const MultiVectorBase<SC>> thyraB = ThyraUtils<SC, LO, GO, NO>::toThyraMultiVector(rhs);
 
     RCP<ParameterList> plList = sublist(parameterList, "Preconditioner Types");
     sublist(plList, "FROSch")->set("Dimension", Dimension);
@@ -221,8 +227,14 @@ PYBIND11_MODULE(ngs_frosch, m) {
     Comm->barrier();
     if (Comm->getRank() == 0)
         cout << "\n#############\n# Finished! #\n#############" << endl;
-
-    Xpetra::IO<SC, LO, GO, NO>::Write("K.mtx", *K);
+    
+    // Set the entries of the grid function to the solution vector.
+    RCP<Import<LO,GO,NO> > solutionImporter = ImportFactory<LO,GO,NO>::Build(K->getRowMap(), K_repeated->getRowMap());
+    RCP<Xpetra::MultiVector<SC, LO, GO, NO>> sol_repeated = MultiVectorFactory<SC, LO, GO, NO>::Build(NgsolveMap, 1);
+    sol_repeated->doImport(*xSolution, *solutionImporter, INSERT);
+    for (LO i = 0; i < local_to_global_ngsolve.Size(); i++) {
+        gfu->GetVector(0).FV<double>()[i] = sol_repeated->getData(0)[i];
+    }
   });
 }
 
