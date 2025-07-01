@@ -54,11 +54,16 @@
 #include <comp.hpp>
 #include <python_comp.hpp>
 
+#ifdef USE_MPI_WRAPPER
+#include <core/ng_mpi_native.hpp>
+#endif
+
 using namespace Teuchos;
 using namespace Xpetra;
 using namespace FROSch;
 using namespace Thyra;
-using namespace ngcomp;
+// using namespace ngcomp;
+namespace ngs = ngcomp;
 
 using UN = unsigned;
 using SC = double;
@@ -66,7 +71,7 @@ using LO = int;
 using GO = FROSch::DefaultGlobalOrdinal;
 using NO = Tpetra::KokkosClassic::DefaultNode::DefaultNodeType;
 
-NgMPI_Comm ngcomm;
+ngs::NgMPI_Comm ngcomm;
 
 oblackholestream blackhole;
 std::unique_ptr<Teuchos::GlobalMPISession> mpiSession;
@@ -80,16 +85,21 @@ PYBIND11_MODULE(ngs_frosch, m) {
   int argc = 1;
   mpiSession = std::make_unique<Teuchos::GlobalMPISession>(&argc, (char***) &pptr, &blackhole);
 
-  // NGSolve MPI communicator.
-  ngcomm = NgMPI_Comm(MPI_COMM_WORLD);
 
-    
+  // NGSolve MPI communicator.
+#ifdef USE_MPI_WRAPPER
+  InitMPI ();   // initialize ngsolve mpi-wrapper
+  ngcomm = NG_MPI_From_Native(MPI_COMM_WORLD);
+#else
+  ngcomm = ngs::NgMPI_Comm(MPI_COMM_WORLD);
+#endif
+
   m.attr("comm") = py::cast(&ngcomm);
     
     
-  m.def("Solve", [](shared_ptr<BilinearForm> bfa_,
-                    shared_ptr<LinearForm> lff,
-                    shared_ptr<GridFunction> gfu,
+  m.def("Solve", [](shared_ptr<ngs::BilinearForm> bfa_,
+                    shared_ptr<ngs::LinearForm> lff,
+                    shared_ptr<ngs::GridFunction> gfu,
                     string xmlFile)
   {
     RCP<const Comm<int>> CommWorld = DefaultPlatform::getDefaultPlatform().getComm();
@@ -114,7 +124,7 @@ PYBIND11_MODULE(ngs_frosch, m) {
     // Parameters from the parameter list
     int Dimension = 2; // problemParamList->get("Dimension", 2);
     // Initialize a map from local to global indices for NGSolve.
-    auto bfa = dynamic_pointer_cast<T_BilinearForm<double>>(bfa_);
+    auto bfa = dynamic_pointer_cast<ngs::T_BilinearForm<double>>(bfa_);
     ngcore::Array<int> local_to_global_ngsolve;
     int num_global_dofs;
     auto fes = bfa->GetFESpace();
@@ -133,9 +143,29 @@ PYBIND11_MODULE(ngs_frosch, m) {
     RCP<FancyOStream> fancy = fancyOStream(rcpFromRef(cout));
     NgsolveMap->describe(*fancy, VERB_EXTREME);
 
-    RCP<Xpetra::Matrix<SC, LO, GO, NO>> K_repeated = Xpetra::MatrixFactory<SC, LO, GO, NO>::Build(NgsolveMap, bfa->mymatrix->GetRowIndices(0).Size() * 10);
-    RCP<Xpetra::Matrix<SC, LO, GO, NO>> K = Xpetra::MatrixFactory<SC, LO, GO, NO>::Build(UniqueMap, bfa->mymatrix->GetRowIndices(0).Size() * 10);
 
+    // RCP<Xpetra::Matrix<SC, LO, GO, NO>> K_repeated = Xpetra::MatrixFactory<SC, LO, GO, NO>::Build(NgsolveMap, bfa->mymatrix->GetRowIndices(0).Size() * 10);
+    // RCP<Xpetra::Matrix<SC, LO, GO, NO>> K = Xpetra::MatrixFactory<SC, LO, GO, NO>::Build(UniqueMap, bfa->mymatrix->GetRowIndices(0).Size() * 10);
+
+    ngs::Array<int> entries_per_row(bfa->mymatrix->Height());
+    entries_per_row = 0;
+    
+    for (auto i : Range(bfa->mymatrix->Height()))
+      for (auto col : bfa->mymatrix->GetRowIndices(i))
+        if (fes->GetParallelDofs()->IsMasterDof(col))
+          entries_per_row[i]++;
+
+    fes->GetParallelDofs()->AllReduceDofData (entries_per_row, NG_MPI_SUM);
+    int max_per_row = 0;
+    for (auto num : entries_per_row)
+      max_per_row = max(num, max_per_row);
+    max_per_row = ngcomm.AllReduce(max_per_row, NG_MPI_MAX);
+    
+    RCP<Xpetra::Matrix<SC, LO, GO, NO>> K_repeated = Xpetra::MatrixFactory<SC, LO, GO, NO>::Build(NgsolveMap, max_per_row);
+    RCP<Xpetra::Matrix<SC, LO, GO, NO>> K = Xpetra::MatrixFactory<SC, LO, GO, NO>::Build(UniqueMap, max_per_row);
+
+
+    
     // Convert the NGSolve system matrix into a Xpetra matrix.
     for (LO i  = 0; i < local_to_global_ngsolve.Size(); i++) {
         auto ngsolve_col_idx = bfa->mymatrix->GetRowIndices(i);
