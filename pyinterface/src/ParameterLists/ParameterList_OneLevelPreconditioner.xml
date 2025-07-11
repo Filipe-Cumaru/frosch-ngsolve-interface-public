@@ -20,6 +20,7 @@
         <ParameterList name="FROSch">
             <Parameter name="FROSch Preconditioner Type"                        type="string"   value="OneLevelPreconditioner"/>
             
+            <Parameter name="Overlap"                                           type="int"      value="2"/>
             <Parameter name="OverlappingOperator Type"                          type="string"   value="AlgebraicOverlappingOperator"/>
             <Parameter name="CoarseOperator Type"                               type="string"   value="IPOUHarmonicCoarseOperator"/>
             <Parameter name="Null Space Type"                                   type="string"   value="Laplace"/>
