@@ -6,7 +6,6 @@
 
 #include <Teuchos_CommandLineProcessor.hpp>
 #include <Teuchos_GlobalMPISession.hpp>
-#include <Teuchos_StackedTimer.hpp>
 #include <Teuchos_XMLParameterListCoreHelpers.hpp>
 
 // Thyra includes
@@ -54,7 +53,6 @@ using namespace Teuchos;
 using namespace Xpetra;
 using namespace FROSch;
 using namespace Thyra;
-// using namespace ngcomp;
 namespace ngs = ngcomp;
 
 using UN = unsigned;
@@ -68,14 +66,18 @@ ngs::NgMPI_Comm ngcomm;
 oblackholestream blackhole;
 std::unique_ptr<Teuchos::GlobalMPISession> mpiSession;
 
-PYBIND11_MODULE(ngs_frosch, m) {
+PYBIND11_MODULE(ngs_frosch, m)
+{
     // Trilinos auxiliary variables
+    const GO INVALID = Teuchos::OrdinalTraits<GO>::invalid();
     const char *progname = "ngs_frosch";
     typedef const char *pchar;
     pchar ptrs[2] = {progname, nullptr};
     pchar *pptr = &ptrs[0];
     int argc = 1;
-    mpiSession = std::make_unique<Teuchos::GlobalMPISession>(&argc, (char ***)&pptr, &blackhole);
+    mpiSession = std::make_unique<Teuchos::GlobalMPISession>(&argc,
+                                                             (char ***)&pptr,
+                                                             &blackhole);
 
     // NGSolve MPI communicator.
 #ifdef USE_MPI_WRAPPER
@@ -90,89 +92,104 @@ PYBIND11_MODULE(ngs_frosch, m) {
     m.def("Solve", [](shared_ptr<ngs::BilinearForm> bfa_,
                       shared_ptr<ngs::LinearForm> lff,
                       shared_ptr<ngs::GridFunction> gfu,
-                      string xmlFile) {
-        const GO INVALID = Teuchos::OrdinalTraits<GO>::invalid();
-        RCP<const Comm<int>> CommWorld = DefaultPlatform::getDefaultPlatform().getComm();
-        RCP<FancyOStream> out = VerboseObjectBase::getDefaultOStream();
+                      string xmlFile)
+    {
         UnderlyingLib xpetraLib = UseTpetra;
+        RCP<FancyOStream> out = VerboseObjectBase::getDefaultOStream();
         out->setOutputToRootOnly(1);
-
+        
         // Parameter list
-        RCP<ParameterList> parameterList = getParametersFromXmlFile(xmlFile);
-
-        int color = CommWorld->getRank() == 0 ? 0 : 1;
-        RCP<const Comm<int>> Comm = CommWorld->split(color, 0);
+        RCP<ParameterList> parameterList = Teuchos::getParametersFromXmlFile(xmlFile);
+        
+        // Create a sub-communicator excluding the rank 0 process.
+        // This is necessary because rank 0 does not own any dofs, thus resulting
+        // in an empty subdomain in FROSch.
+        RCP<const Comm<int>> commWorld = DefaultPlatform::getDefaultPlatform().getComm();
+        int color = commWorld->getRank() == 0 ? 0 : 1;
+        RCP<const Comm<int>> subComm = commWorld->split(color, 0);
 
         // Initialize a map from local to global indices for NGSolve.
         auto bfa = dynamic_pointer_cast<ngs::T_BilinearForm<double>>(bfa_);
-        ngcore::Array<int> local_to_global_ngsolve;
-        int num_global_dofs;
+        ngcore::Array<int> ngsLocalToGlobal;
+        int numGlobalDofs;
         auto fes = bfa->GetFESpace();
         fes->GetParallelDofs()->EnumerateGlobally(nullptr,
-                                                  local_to_global_ngsolve,
-                                                  num_global_dofs);
+                                                  ngsLocalToGlobal,
+                                                  numGlobalDofs);
 
-        ngs::Array<int> entries_per_row(bfa->mymatrix->Height());
-        entries_per_row = 0;
-
+        // Get the number of entries per row in the NGSolve matrix.
+        ngs::Array<int> entriesPerRow(bfa->mymatrix->Height());
+        entriesPerRow = 0;
         for (auto i : Range(bfa->mymatrix->Height()))
             for (auto col : bfa->mymatrix->GetRowIndices(i))
                 if (fes->GetParallelDofs()->IsMasterDof(col))
-                    entries_per_row[i]++;
+                    entriesPerRow[i]++;
+        fes->GetParallelDofs()->AllReduceDofData(entriesPerRow, NG_MPI_SUM);
 
-        fes->GetParallelDofs()->AllReduceDofData(entries_per_row, NG_MPI_SUM);
-        int max_per_row = 0;
-        for (auto num : entries_per_row)
-            max_per_row = max(num, max_per_row);
-        max_per_row = ngcomm.AllReduce(max_per_row, NG_MPI_MAX);
+        // Get the maximum number of entries per row across all processes.
+        int maxPerRow = 0;
+        for (auto num : entriesPerRow)
+            maxPerRow = max(num, maxPerRow);
+        maxPerRow = ngcomm.AllReduce(maxPerRow, NG_MPI_MAX);
 
         if (color != 0) {
-            // Map the local column indices to Xpetra global indices.
-            Teuchos::Array<GO> xpetra_global_idx(local_to_global_ngsolve.Size());
-            for (LO j = 0; j < xpetra_global_idx.size(); j++) {
-                xpetra_global_idx[j] = local_to_global_ngsolve[j];
+            // Convert the NGSolve array of indices into a Teuchos array.
+            Teuchos::Array<GO> xpetraGlobalIdx(ngsLocalToGlobal.Size());
+            for (LO j = 0; j < xpetraGlobalIdx.size(); j++) {
+                xpetraGlobalIdx[j] = ngsLocalToGlobal[j];
             }
-            RCP<Map<LO, GO, NO>> NgsolveMap = MapFactory<LO, GO, NO>::Build(xpetraLib, fes->GetNDofGlobal(), xpetra_global_idx(), 0, Comm);
-            RCP<const Map<LO, GO, NO>> UniqueMap = BuildUniqueMap(NgsolveMap.getConst());
-    
-            RCP<Xpetra::Matrix<SC, LO, GO, NO>> K_repeated = Xpetra::MatrixFactory<SC, LO, GO, NO>::Build(NgsolveMap, max_per_row);
-            RCP<Xpetra::Matrix<SC, LO, GO, NO>> K = Xpetra::MatrixFactory<SC, LO, GO, NO>::Build(UniqueMap, max_per_row);
+
+            // Initialize the Xpetra map equivalent to the NGSolve local to global index mapping.
+            // This map is the same as the repeated map in FROSch, i.e., the dofs
+            // on the interface of the subdomains are repeated on each rank.
+            RCP<Map<LO, GO, NO>> ngsMap = Xpetra::MapFactory<LO, GO, NO>::Build(xpetraLib,
+                                                                                fes->GetNDofGlobal(),
+                                                                                xpetraGlobalIdx(),
+                                                                                0,
+                                                                                subComm);
+
+            // Build a unique map from the repeated map.
+            RCP<const Map<LO, GO, NO>> uniqueMap = FROSch::BuildUniqueMap(ngsMap.getConst());
 
             // Convert the NGSolve system matrix into a Xpetra matrix.
-            for (LO i = 0; i < local_to_global_ngsolve.Size(); i++) {
-                auto ngsolve_col_idx = bfa->mymatrix->GetRowIndices(i);
-                auto ngsolve_values = bfa->mymatrix->GetRowValues(i);
-
-                Teuchos::Array<GO> xpetra_col_idx(ngsolve_col_idx.Size());
-                Teuchos::Array<SC> xpetra_values(ngsolve_values.Size());
-                for (LO j = 0; j < ngsolve_col_idx.Size(); j++) {
-                    xpetra_col_idx[j] = NgsolveMap->getGlobalElement(ngsolve_col_idx[j]);
-                    xpetra_values[j] = ngsolve_values[j];
+            RCP<Xpetra::Matrix<SC, LO, GO, NO>> K_repeated = Xpetra::MatrixFactory<SC, LO, GO, NO>::Build(ngsMap,
+                                                                                                          maxPerRow);
+            for (LO i = 0; i < ngsLocalToGlobal.Size(); i++) {
+                auto ngsColIdx = bfa->mymatrix->GetRowIndices(i);
+                auto ngsValues = bfa->mymatrix->GetRowValues(i);
+                
+                Teuchos::Array<GO> xpetraColIdx(ngsColIdx.Size());
+                Teuchos::Array<SC> xpetraValues(ngsValues.Size());
+                for (LO j = 0; j < ngsColIdx.Size(); j++) {
+                    xpetraColIdx[j] = ngsMap->getGlobalElement(ngsColIdx[j]);
+                    xpetraValues[j] = ngsValues[j];
                 }
-
-                K_repeated->insertGlobalValues(NgsolveMap->getGlobalElement(i),
-                                               xpetra_col_idx(),
-                                               xpetra_values());
+                
+                K_repeated->insertGlobalValues(ngsMap->getGlobalElement(i),
+                                               xpetraColIdx(),
+                                               xpetraValues());
             }
-
             K_repeated->fillComplete();
-
-            RCP<Export<LO, GO, NO>> exporter = ExportFactory<LO, GO, NO>::Build(NgsolveMap, UniqueMap);
+            
+            // Redistribute the rows of NGSolve matrix according to the unique map.
+            RCP<Xpetra::Matrix<SC, LO, GO, NO>> K = Xpetra::MatrixFactory<SC, LO, GO, NO>::Build(uniqueMap, maxPerRow);
+            RCP<Export<LO, GO, NO>> exporter = Xpetra::ExportFactory<LO, GO, NO>::Build(ngsMap, uniqueMap);
             K->doExport(*K_repeated, *exporter, ADD);
             K->fillComplete();
 
             // Convert the NGSolve right-hand side into a Xpetra multi-vector.
-            RCP<Xpetra::MultiVector<SC, LO, GO, NO>> rhs_repeated = MultiVectorFactory<SC, LO, GO, NO>::Build(NgsolveMap, 1);
-            RCP<Xpetra::MultiVector<SC, LO, GO, NO>> rhs = MultiVectorFactory<SC, LO, GO, NO>::Build(UniqueMap, 1);
-            for (LO i = 0; i < local_to_global_ngsolve.Size(); i++) {
-                rhs_repeated->replaceGlobalValue(NgsolveMap->getGlobalElement(i), 0, lff->GetVector().FV<double>()[i]);
+            RCP<Xpetra::MultiVector<SC, LO, GO, NO>> rhsRepeated = MultiVectorFactory<SC, LO, GO, NO>::Build(ngsMap, 1);
+            RCP<Xpetra::MultiVector<SC, LO, GO, NO>> rhs = MultiVectorFactory<SC, LO, GO, NO>::Build(uniqueMap, 1);
+            for (LO i = 0; i < ngsLocalToGlobal.Size(); i++) {
+                rhsRepeated->replaceGlobalValue(ngsMap->getGlobalElement(i),
+                                                0,
+                                                lff->GetVector().FV<double>()[i]);
             }
-            rhs->doExport(*rhs_repeated, *exporter, ADD);
+            rhs->doExport(*rhsRepeated, *exporter, ADD);
 
             // Thyra wrappers
-            RCP<Xpetra::MultiVector<SC, LO, GO, NO>> xSolution = MultiVectorFactory<SC, LO, GO, NO>::Build(UniqueMap, 1);
+            RCP<Xpetra::MultiVector<SC, LO, GO, NO>> xSolution = MultiVectorFactory<SC, LO, GO, NO>::Build(uniqueMap, 1);
             xSolution->putScalar(ScalarTraits<SC>::zero());
-
             CrsMatrixWrap<SC, LO, GO, NO> &crsWrapK = dynamic_cast<CrsMatrixWrap<SC, LO, GO, NO> &>(*K);
             RCP<const LinearOpBase<SC>> K_thyra = ThyraUtils<SC, LO, GO, NO>::toThyra(crsWrapK.getCrsMatrix());
             RCP<MultiVectorBase<SC>> thyraX = rcp_const_cast<MultiVectorBase<SC>>(ThyraUtils<SC, LO, GO, NO>::toThyraMultiVector(xSolution));
@@ -180,7 +197,7 @@ PYBIND11_MODULE(ngs_frosch, m) {
 
             RCP<ParameterList> plList = sublist(parameterList, "Preconditioner Types");
             sublist(plList, "FROSch")->set("Dimension", fes->GetMeshAccess()->GetDimension());
-            sublist(plList, "FROSch")->set("Repeated Map", NgsolveMap);
+            sublist(plList, "FROSch")->set("Repeated Map", ngsMap);
             sublist(plList, "FROSch")->set("DofOrdering", "NodeWise");
             sublist(plList, "FROSch")->set("DofsPerNode", fes->GetDimension());
 
@@ -193,16 +210,21 @@ PYBIND11_MODULE(ngs_frosch, m) {
             lowsFactory->setOStream(out);
             lowsFactory->setVerbLevel(VERB_HIGH);
 
-            RCP<LinearOpWithSolveBase<SC>> lows = linearOpWithSolve(*lowsFactory, K_thyra);
+            RCP<LinearOpWithSolveBase<SC>> lows = linearOpWithSolve(*lowsFactory,
+                                                                    K_thyra);
 
-            SolveStatus<SC> status = solve<SC>(*lows, Thyra::NOTRANS, *thyraB, thyraX.ptr());
+            SolveStatus<SC> status = solve<SC>(*lows,
+                                               Thyra::NOTRANS,
+                                               *thyraB,
+                                               thyraX.ptr());
 
-            // Set the entries of the grid function to the solution vector.
-            RCP<Import<LO, GO, NO>> solutionImporter = ImportFactory<LO, GO, NO>::Build(UniqueMap, NgsolveMap);
-            RCP<Xpetra::MultiVector<SC, LO, GO, NO>> sol_repeated = MultiVectorFactory<SC, LO, GO, NO>::Build(NgsolveMap, 1);
-            sol_repeated->doImport(*xSolution, *solutionImporter, INSERT);
-            for (LO i = 0; i < local_to_global_ngsolve.Size(); i++) {
-                gfu->GetVector(0).FV<double>()[i] = sol_repeated->getData(0)[i];
+            // Copy the solution back to the grid function.
+            RCP<Import<LO, GO, NO>> solutionImporter = ImportFactory<LO, GO, NO>::Build(uniqueMap,
+                                                                                        ngsMap);
+            RCP<Xpetra::MultiVector<SC, LO, GO, NO>> solRepeated = MultiVectorFactory<SC, LO, GO, NO>::Build(ngsMap, 1);
+            solRepeated->doImport(*xSolution, *solutionImporter, INSERT);
+            for (LO i = 0; i < ngsLocalToGlobal.Size(); i++) {
+                gfu->GetVector(0).FV<double>()[i] = solRepeated->getData(0)[i];
             }
         }
     });
