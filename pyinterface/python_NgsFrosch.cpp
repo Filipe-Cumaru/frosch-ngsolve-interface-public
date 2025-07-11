@@ -100,11 +100,6 @@ PYBIND11_MODULE(ngs_frosch, m) {
         // Parameter list
         RCP<ParameterList> parameterList = getParametersFromXmlFile(xmlFile);
 
-        // DD parameters.
-        // TODO: Turn these into function arguments.
-        int Dimension = 2;
-        int Overlap = 2;
-        int DofsPerNode = 1;
         int color = CommWorld->getRank() == 0 ? 0 : 1;
         RCP<const Comm<int>> Comm = CommWorld->split(color, 0);
 
@@ -184,13 +179,10 @@ PYBIND11_MODULE(ngs_frosch, m) {
             RCP<const MultiVectorBase<SC>> thyraB = ThyraUtils<SC, LO, GO, NO>::toThyraMultiVector(rhs);
 
             RCP<ParameterList> plList = sublist(parameterList, "Preconditioner Types");
-            sublist(plList, "FROSch")->set("Dimension", Dimension);
-            sublist(plList, "FROSch")->set("Overlap", Overlap);
+            sublist(plList, "FROSch")->set("Dimension", fes->GetMeshAccess()->GetDimension());
             sublist(plList, "FROSch")->set("Repeated Map", NgsolveMap);
-
-            string DofOrderingString = "NodeWise";
-            sublist(plList, "FROSch")->set("DofOrdering", DofOrderingString);
-            sublist(plList, "FROSch")->set("DofsPerNode", DofsPerNode);
+            sublist(plList, "FROSch")->set("DofOrdering", "NodeWise");
+            sublist(plList, "FROSch")->set("DofsPerNode", fes->GetDimension());
 
             Stratimikos::LinearSolverBuilder<SC> linearSolverBuilder;
             Stratimikos::enableFROSch<LO, GO, NO>(linearSolverBuilder);
