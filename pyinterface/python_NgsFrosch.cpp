@@ -92,7 +92,8 @@ PYBIND11_MODULE(ngs_frosch, m)
     m.def("Solve", [](shared_ptr<ngs::BilinearForm> bfa_,
                       shared_ptr<ngs::LinearForm> lff,
                       shared_ptr<ngs::GridFunction> gfu,
-                      string xmlFile)
+                      string xmlFile,
+                      shared_ptr<ngcore::BitArray> freeDofs = nullptr)
     {
         UnderlyingLib xpetraLib = UseTpetra;
         RCP<FancyOStream> out = VerboseObjectBase::getDefaultOStream();
@@ -151,40 +152,57 @@ PYBIND11_MODULE(ngs_frosch, m)
             // Build a unique map from the repeated map.
             RCP<const Map<LO, GO, NO>> uniqueMap = FROSch::BuildUniqueMap(ngsMap.getConst());
 
-            // Convert the NGSolve system matrix into a Xpetra matrix.
+            // Convert the NGSolve system matrix and RHS to Xpetra objects.
             RCP<Xpetra::Matrix<SC, LO, GO, NO>> K_repeated = Xpetra::MatrixFactory<SC, LO, GO, NO>::Build(ngsMap,
                                                                                                           maxPerRow);
+            RCP<Xpetra::MultiVector<SC, LO, GO, NO>> rhsRepeated = MultiVectorFactory<SC, LO, GO, NO>::Build(ngsMap, 1);
             for (LO i = 0; i < ngsLocalToGlobal.Size(); i++) {
                 auto ngsColIdx = bfa->mymatrix->GetRowIndices(i);
                 auto ngsValues = bfa->mymatrix->GetRowValues(i);
-                
-                Teuchos::Array<GO> xpetraColIdx(ngsColIdx.Size());
-                Teuchos::Array<SC> xpetraValues(ngsValues.Size());
-                for (LO j = 0; j < ngsColIdx.Size(); j++) {
-                    xpetraColIdx[j] = ngsMap->getGlobalElement(ngsColIdx[j]);
-                    xpetraValues[j] = ngsValues[j];
+                Teuchos::Array<GO> xpetraColIdx;
+                Teuchos::Array<SC> xpetraValues;
+                SC rhsValue = lff->GetVector().FV<double>()[i];
+
+                if (freeDofs && !freeDofs->Test(i)) {
+                    // If Dirichlet dof, set the corresponding row to zero
+                    // except for the diagonal entry, which is set to 1.
+                    xpetraColIdx.push_back(ngsMap->getGlobalElement(i));
+                    xpetraValues.push_back(1.0);
+
+                    // The RHS entry is set to the Dirichlet BC value.
+                    rhsValue = gfu->GetVector().FV<double>()[i];
+                } else {
+                    for (LO j = 0; j < ngsColIdx.Size(); j++) {
+                        if (freeDofs && !freeDofs->Test(ngsColIdx[j])) {
+                            // If the column corresponds to a Dirichlet dof,
+                            // subtract the corresponding value from the RHS.
+                            SC bcValue = gfu->GetVector().FV<double>()[ngsColIdx[j]];
+                            rhsValue -= ngsValues[j] * bcValue;
+                        } else {
+                            xpetraColIdx.push_back(ngsMap->getGlobalElement(ngsColIdx[j]));
+                            xpetraValues.push_back(ngsValues[j]);
+                        }
+                    }
                 }
-                
+
                 K_repeated->insertGlobalValues(ngsMap->getGlobalElement(i),
                                                xpetraColIdx(),
                                                xpetraValues());
+                rhsRepeated->replaceGlobalValue(ngsMap->getGlobalElement(i),
+                                                0,
+                                                rhsValue);
+
             }
             K_repeated->fillComplete();
             
-            // Redistribute the rows of NGSolve matrix according to the unique map.
+            // Redistribute the rows of the NGSolve matrix and RHS according to
+            // the unique map.
             RCP<Xpetra::Matrix<SC, LO, GO, NO>> K = Xpetra::MatrixFactory<SC, LO, GO, NO>::Build(uniqueMap, maxPerRow);
             RCP<Export<LO, GO, NO>> exporter = Xpetra::ExportFactory<LO, GO, NO>::Build(ngsMap, uniqueMap);
             K->doExport(*K_repeated, *exporter, ADD);
             K->fillComplete();
 
-            // Convert the NGSolve right-hand side into a Xpetra multi-vector.
-            RCP<Xpetra::MultiVector<SC, LO, GO, NO>> rhsRepeated = MultiVectorFactory<SC, LO, GO, NO>::Build(ngsMap, 1);
             RCP<Xpetra::MultiVector<SC, LO, GO, NO>> rhs = MultiVectorFactory<SC, LO, GO, NO>::Build(uniqueMap, 1);
-            for (LO i = 0; i < ngsLocalToGlobal.Size(); i++) {
-                rhsRepeated->replaceGlobalValue(ngsMap->getGlobalElement(i),
-                                                0,
-                                                lff->GetVector().FV<double>()[i]);
-            }
             rhs->doExport(*rhsRepeated, *exporter, ADD);
 
             // Thyra wrappers
@@ -227,5 +245,10 @@ PYBIND11_MODULE(ngs_frosch, m)
                 gfu->GetVector(0).FV<double>()[i] = solRepeated->getData(0)[i];
             }
         }
-    });
+    },
+    py::arg("bfa"),
+    py::arg("lff"),
+    py::arg("gfu"),
+    py::arg("xmlFile"),
+    py::arg("freeDofs") = nullptr);
 }
