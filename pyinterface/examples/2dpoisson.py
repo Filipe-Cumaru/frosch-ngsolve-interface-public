@@ -12,17 +12,25 @@ comm = ngs_frosch.comm
 def main():
     global comm
 
-    mesh = Mesh(unit_square.GenerateMesh(maxh=0.1, comm=comm))
+    if comm.rank == 0:
+        ngmesh = unit_square.GenerateMesh(maxh=0.1)
+        mesh = Mesh(ngmesh.Distribute(comm))
+    else:
+        mesh = Mesh(netgen.meshing.Mesh.Receive(comm))
 
-    fes = H1(mesh, order=1)
+    fes = H1(mesh, order=1, dirichlet=".*")
     u, v = fes.TnT()
 
-    bfa = BilinearForm(grad(u) * grad(v) * dx + u * v * dx).Assemble()
-    lff = LinearForm(x * v * dx).Assemble()
+    bfa = BilinearForm(grad(u) * grad(v) * dx).Assemble()
+    lff = LinearForm(v * dx).Assemble()
     gfu = GridFunction(fes)
 
     ngs_frosch.Solve(
-        bfa, lff, gfu, "./ParameterLists/ParameterList_OneLevelPreconditioner.xml"
+        bfa,
+        lff,
+        gfu,
+        "./ParameterLists/ParameterList_OneLevelPreconditioner.xml",
+        fes.FreeDofs(),
     )
 
     outfile = open(f"func{comm.rank}.pkl", "wb")
