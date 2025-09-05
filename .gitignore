@@ -1,3 +1,5 @@
 **/build/
 *.pkl*
 *.mtx
+docs/_build/
+.vscode/
