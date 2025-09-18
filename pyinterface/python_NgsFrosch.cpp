@@ -93,6 +93,7 @@ PYBIND11_MODULE(ngs_frosch, m)
                       shared_ptr<ngs::LinearForm> lff,
                       shared_ptr<ngs::GridFunction> gfu,
                       string xmlFile,
+                      int numDofsPerNode,
                       shared_ptr<ngcore::BitArray> freeDofs = nullptr)
     {
         UnderlyingLib xpetraLib = UseTpetra;
@@ -134,6 +135,42 @@ PYBIND11_MODULE(ngs_frosch, m)
         maxPerRow = ngcomm.AllReduce(maxPerRow, NG_MPI_MAX);
 
         if (color != 0) {
+            // Initialize the local to global maps for each dof component.
+            // dofsMaps is a # dofs per node x # vertices array in which the i-th row
+            // maps the local indices of the i-th component to the global ones.
+            Teuchos::Array<Teuchos::Array<GO>> dofComponents(numDofsPerNode);
+            size_t numLocalDofs = fes->GetNDof();
+            for (unsigned j = 0; j < numDofsPerNode; j++) {
+                dofComponents[j] = Teuchos::Array<GO>(numLocalDofs / numDofsPerNode);
+            }
+
+            int dim = fes->GetMeshAccess()->GetDimension();
+            ngfem::NODE_TYPE nodeTypes[4] = {ngfem::NT_VERTEX,
+                                             ngfem::NT_EDGE,
+                                             ngfem::NT_FACE,
+                                             ngfem::NT_CELL};
+            ngs::Array<int> localDofs;
+            for (ngfem::NODE_TYPE nodeType : nodeTypes) {
+                for (ngfem::NodeId n : fes->GetMeshAccess()->Nodes(nodeType)) {
+                    fes->GetDofNrs(n, localDofs);
+                    if (localDofs.Size() > 0) {
+                        for (unsigned j = 0; j < numDofsPerNode; j++) {
+                            dofComponents[j][localDofs[0]] = ngsLocalToGlobal[localDofs[j]];
+                        }
+                    }
+                }
+            }
+
+            Teuchos::ArrayRCP<RCP<const Map<LO, GO, NO>>> dofsMaps =
+                Teuchos::ArrayRCP<RCP<const Map<LO, GO, NO>>>(numDofsPerNode);
+            for (unsigned j = 0; j < numDofsPerNode; j++) {
+                dofsMaps[j] = Xpetra::MapFactory<LO, GO, NO>::Build(xpetraLib,
+                                                                    Teuchos::OrdinalTraits<GO>::invalid(),
+                                                                    dofComponents[j](),
+                                                                    0,
+                                                                    subComm);
+            }
+
             // Convert the NGSolve array of indices into a Teuchos array.
             Teuchos::Array<GO> xpetraGlobalIdx(ngsLocalToGlobal.Size());
             for (LO j = 0; j < xpetraGlobalIdx.size(); j++) {
@@ -214,10 +251,11 @@ PYBIND11_MODULE(ngs_frosch, m)
             RCP<const MultiVectorBase<SC>> thyraB = ThyraUtils<SC, LO, GO, NO>::toThyraMultiVector(rhs);
 
             RCP<ParameterList> plList = sublist(parameterList, "Preconditioner Types");
-            sublist(plList, "FROSch")->set("Dimension", fes->GetMeshAccess()->GetDimension());
+            sublist(plList, "FROSch")->set("Dimension", dim);
             sublist(plList, "FROSch")->set("Repeated Map", ngsMap);
-            sublist(plList, "FROSch")->set("DofOrdering", "NodeWise");
-            sublist(plList, "FROSch")->set("DofsPerNode", fes->GetDimension());
+            sublist(plList, "FROSch")->set("DofOrdering", "Custom");
+            sublist(plList, "FROSch")->set("DofsPerNode", numDofsPerNode);
+            sublist(plList, "FROSch")->set("Dofs Maps", dofsMaps);
 
             Stratimikos::LinearSolverBuilder<SC> linearSolverBuilder;
             Stratimikos::enableFROSch<LO, GO, NO>(linearSolverBuilder);
@@ -250,5 +288,6 @@ PYBIND11_MODULE(ngs_frosch, m)
     py::arg("lff"),
     py::arg("gfu"),
     py::arg("xmlFile"),
+    py::arg("numDofsPerNode"),
     py::arg("freeDofs") = nullptr);
 }
