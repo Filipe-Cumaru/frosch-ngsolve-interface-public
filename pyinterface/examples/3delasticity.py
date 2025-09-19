@@ -37,12 +37,14 @@ def main():
     force = CF((1, 1, 1))
     lff = LinearForm(force * v * dx).Assemble()
 
+    dofs_per_node = 3
     gfu = GridFunction(fes)
     ngs_frosch.Solve(
         bfa,
         lff,
         gfu,
         "./ParameterLists/ParameterList_OneLevelPreconditioner.xml",
+        dofs_per_node,
         fes.FreeDofs(),
     )
 

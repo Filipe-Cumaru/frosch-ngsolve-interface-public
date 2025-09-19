@@ -25,11 +25,13 @@ def main():
     lff = LinearForm(v * dx).Assemble()
     gfu = GridFunction(fes)
 
+    dofs_per_node = 1
     ngs_frosch.Solve(
         bfa,
         lff,
         gfu,
         "./ParameterLists/ParameterList_OneLevelPreconditioner.xml",
+        dofs_per_node,
         fes.FreeDofs(),
     )
 
