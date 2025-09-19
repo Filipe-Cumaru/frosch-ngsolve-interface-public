@@ -2,12 +2,12 @@
     <Parameter name="Linear Solver Type"                                        type="string" value="Belos"/>
     <ParameterList name="Linear Solver Types">
         <ParameterList name="Belos">
-            <Parameter name="Solver Type"                                       type="string" value="Block GMRES"/>
+            <Parameter name="Solver Type"                                       type="string" value="Block CG"/>
             <ParameterList name="Solver Types">
-                <ParameterList name="Block GMRES">
+                <ParameterList name="Block CG">
                     <Parameter name="PreconditionerPosition"                    type="string" value="left"/>
                     <Parameter name="Block Size"                                type="int" value="1"/>
-                    <Parameter name="Convergence Tolerance"                     type="double" value="1e-4"/>
+                    <Parameter name="Convergence Tolerance"                     type="double" value="1e-6"/>
                     <Parameter name="Maximum Iterations"                        type="int" value="100"/>
                     <Parameter name="Output Frequency"                          type="int" value="1"/>
                     <Parameter name="Show Maximum Residual Norm Only"           type="bool" value="1"/>
@@ -30,6 +30,7 @@
                     <Parameter name="SolverType"                                type="string"   value="Amesos2"/>
                     <Parameter name="Solver"                                    type="string"   value="Klu"/>
                 </ParameterList>
+                <Parameter name="Combine Values in Overlap"                     type="string"   value="Full"/>
             </ParameterList>
             
         </ParameterList>
