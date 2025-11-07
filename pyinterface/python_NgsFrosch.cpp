@@ -189,6 +189,20 @@ PYBIND11_MODULE(ngs_frosch, m)
             // Build a unique map from the repeated map.
             RCP<const Map<LO, GO, NO>> uniqueMap = FROSch::BuildUniqueMap(ngsMap.getConst());
 
+            // Identify the Dirichlet boundary dofs so they can be eliminated from
+            // the interface entities in FROSch.
+            Teuchos::ArrayRCP<GO> dirichletBoundaryDofs = freeDofs ?
+                Teuchos::ArrayRCP<GO>(freeDofs->Size() - freeDofs->NumSet()) :
+                Teuchos::ENull::null;
+            if (freeDofs) {
+                size_t counter = 0;
+                for (LO i = 0; i < freeDofs->Size(); i++) {
+                    if (!freeDofs->Test(i)) {
+                        dirichletBoundaryDofs[counter++] = ngsMap->getGlobalElement(i);
+                    }
+                }
+            }
+
             // Convert the NGSolve system matrix and RHS to Xpetra objects.
             RCP<Xpetra::Matrix<SC, LO, GO, NO>> K_repeated = Xpetra::MatrixFactory<SC, LO, GO, NO>::Build(ngsMap,
                                                                                                           maxPerRow);
@@ -256,6 +270,7 @@ PYBIND11_MODULE(ngs_frosch, m)
             sublist(plList, "FROSch")->set("DofOrdering", "Custom");
             sublist(plList, "FROSch")->set("DofsPerNode", numDofsPerNode);
             sublist(plList, "FROSch")->set("Dofs Maps", dofsMaps);
+            sublist(plList, "FROSch")->set("Dirichlet Boundary Dofs", dirichletBoundaryDofs);
 
             Stratimikos::LinearSolverBuilder<SC> linearSolverBuilder;
             Stratimikos::enableFROSch<LO, GO, NO>(linearSolverBuilder);
