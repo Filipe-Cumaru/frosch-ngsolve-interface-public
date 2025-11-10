@@ -19,6 +19,8 @@
     <ParameterList name="Preconditioner Types">
         <ParameterList name="FROSch">
             <Parameter name="FROSch Preconditioner Type"                        type="string"   value="TwoLevelPreconditioner"/>
+
+            <Parameter name="Determine Dirichlet Rows"                          type="bool"     value="false"/>
             
             <Parameter name="Overlap"                                           type="int"      value="2"/>
             <Parameter name="OverlappingOperator Type"                          type="string"   value="AlgebraicOverlappingOperator"/>
