@@ -191,10 +191,9 @@ PYBIND11_MODULE(ngs_frosch, m)
 
             // Identify the Dirichlet boundary dofs so they can be eliminated from
             // the interface entities in FROSch.
-            Teuchos::ArrayRCP<GO> dirichletBoundaryDofs = freeDofs ?
-                Teuchos::ArrayRCP<GO>(freeDofs->Size() - freeDofs->NumSet()) :
-                Teuchos::ENull::null;
+            Teuchos::ArrayRCP<GO> dirichletBoundaryDofs;
             if (freeDofs) {
+                dirichletBoundaryDofs = Teuchos::ArrayRCP<GO>(freeDofs->Size() - freeDofs->NumSet());
                 size_t counter = 0;
                 for (LO i = 0; i < freeDofs->Size(); i++) {
                     if (!freeDofs->Test(i)) {
