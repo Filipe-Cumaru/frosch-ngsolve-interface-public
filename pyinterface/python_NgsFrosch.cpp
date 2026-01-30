@@ -7,6 +7,7 @@
 #include <Teuchos_CommandLineProcessor.hpp>
 #include <Teuchos_GlobalMPISession.hpp>
 #include <Teuchos_XMLParameterListCoreHelpers.hpp>
+#include <Teuchos_StackedTimer.hpp>
 
 // Thyra includes
 #include <Thyra_LinearOpWithSolveBase.hpp>
@@ -94,7 +95,8 @@ PYBIND11_MODULE(ngs_frosch, m)
                       shared_ptr<ngs::GridFunction> gfu,
                       string xmlFile,
                       int numDofsPerNode,
-                      shared_ptr<ngcore::BitArray> freeDofs = nullptr)
+                      shared_ptr<ngcore::BitArray> freeDofs = nullptr,
+                      bool verbose = false)
     {
         UnderlyingLib xpetraLib = UseTpetra;
         RCP<FancyOStream> out = VerboseObjectBase::getDefaultOStream();
@@ -271,6 +273,13 @@ PYBIND11_MODULE(ngs_frosch, m)
             sublist(plList, "FROSch")->set("Dofs Maps", dofsMaps);
             sublist(plList, "FROSch")->set("Dirichlet Boundary Dofs", dirichletBoundaryDofs);
 
+            RCP<StackedTimer> stackedTimer;
+            if (verbose) {
+                subComm->barrier();
+                stackedTimer = rcp(new StackedTimer("FROSch NGSolve"));
+                TimeMonitor::setStackedTimer(stackedTimer);
+            }
+
             Stratimikos::LinearSolverBuilder<SC> linearSolverBuilder;
             Stratimikos::enableFROSch<LO, GO, NO>(linearSolverBuilder);
             linearSolverBuilder.setParameterList(parameterList);
@@ -288,6 +297,14 @@ PYBIND11_MODULE(ngs_frosch, m)
                                                *thyraB,
                                                thyraX.ptr());
 
+            if (verbose) {
+                subComm->barrier();
+                stackedTimer->stop("FROSch NGSolve");
+                StackedTimer::OutputOptions options;
+                options.output_fraction = options.output_histogram = options.output_minmax = true;
+                stackedTimer->report(*out, subComm, options);
+            }
+
             // Copy the solution back to the grid function.
             RCP<Import<LO, GO, NO>> solutionImporter = ImportFactory<LO, GO, NO>::Build(uniqueMap,
                                                                                         ngsMap);
@@ -303,5 +320,6 @@ PYBIND11_MODULE(ngs_frosch, m)
     py::arg("gfu"),
     py::arg("xmlFile"),
     py::arg("numDofsPerNode"),
-    py::arg("freeDofs") = nullptr);
+    py::arg("freeDofs") = nullptr,
+    py::arg("verbose") = false);
 }
