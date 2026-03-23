@@ -41,7 +41,7 @@ execute_process(COMMAND ${Python3_EXECUTABLE} -c "import sys,sysconfig,os.path; 
 )
 
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
-  if(NETGEN_BULID_FOR_CONDA)
+  if(NETGEN_BUILD_FOR_CONDA)
     # Netgen is assumed to be installed as python package
     # Set install prefix to user-base if a user site is available, sys.prefix otherwise
     execute_process(COMMAND ${Python3_EXECUTABLE} -c "import sys; print(sys.prefix)"
